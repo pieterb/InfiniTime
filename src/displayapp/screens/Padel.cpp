@@ -63,18 +63,8 @@ Padel::Padel() {
   gamesLabel = lv_label_create(lv_scr_act(), nullptr);
   lv_obj_set_style_local_text_font(gamesLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_42);
 
-  // Marks the two tap halves: left is "we", right is "they".
-  static lv_point_t dividerPoints[] = {{0, 0}, {0, 150}};
-  lv_obj_t* divider = lv_line_create(lv_scr_act(), nullptr);
-  lv_line_set_points(divider, dividerPoints, 2);
-  lv_obj_set_style_local_line_color(divider, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
-  lv_obj_set_style_local_line_width(divider, LV_LINE_PART_MAIN, LV_STATE_DEFAULT, 1);
-  lv_obj_align(divider, nullptr, LV_ALIGN_IN_BOTTOM_MID, 0, -10);
-
   gameLabel = lv_label_create(lv_scr_act(), nullptr);
   lv_obj_set_style_local_text_font(gameLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
-  lv_obj_set_style_local_bg_color(gameLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_BLACK);
-  lv_obj_set_style_local_bg_opa(gameLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
 
   Refresh();
 }
