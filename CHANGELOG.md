@@ -2,6 +2,13 @@
 
 Our changes to this InfiniTime clone, newest first.
 
+## 2026-12-22
+
+### Added
+
+- Padel app: a left swipe undoes the last point, up to 7 points back. The undo history is a ring
+  buffer of 8 scores inside the screen (no heap), and is lost when the app closes.
+
 ## 2026-12-21
 
 ### Added

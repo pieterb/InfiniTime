@@ -51,6 +51,26 @@ namespace Pinetime {
         bool matchOver = false;
       };
 
+      // A match with undo: a ring buffer holding the current score and the 7 before it.
+      class PadelMatch {
+      public:
+        void Point(PadelScore::Side side);
+
+        // Back to the score before the last point; false if there is nothing to undo.
+        bool Undo();
+
+        const PadelScore& Score() const {
+          return scores[current];
+        }
+
+      private:
+        static constexpr uint8_t size = 8;
+
+        std::array<PadelScore, size> scores {};
+        uint8_t current = 0;
+        uint8_t levels = 0;
+      };
+
       class Padel : public Screen {
       public:
         Padel();
@@ -62,7 +82,7 @@ namespace Pinetime {
       private:
         void Refresh();
 
-        PadelScore score;
+        PadelMatch match;
         uint16_t lastTouchX = 0;
 
         lv_obj_t* setsLabel;

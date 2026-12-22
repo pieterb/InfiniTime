@@ -55,6 +55,28 @@ void PadelScore::FormatGame(char* buffer, size_t size) const {
   snprintf(buffer, size, "%s-%s", names[points[0]], names[points[1]]);
 }
 
+void PadelMatch::Point(PadelScore::Side side) {
+  if (Score().MatchOver()) {
+    return;
+  }
+  const uint8_t next = (current + 1) % size;
+  scores[next] = scores[current];
+  scores[next].Point(side);
+  current = next;
+  if (levels < size - 1) {
+    levels++;
+  }
+}
+
+bool PadelMatch::Undo() {
+  if (levels == 0) {
+    return false;
+  }
+  current = (current + size - 1) % size;
+  levels--;
+  return true;
+}
+
 Padel::Padel() {
   setsLabel = lv_label_create(lv_scr_act(), nullptr);
   lv_obj_set_style_local_text_font(setsLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_42);
@@ -79,16 +101,23 @@ bool Padel::OnTouchEvent(uint16_t x, uint16_t /*y*/) {
 }
 
 bool Padel::OnTouchEvent(TouchEvents event) {
-  if (event != TouchEvents::Tap) {
-    return false;
+  switch (event) {
+    case TouchEvents::Tap:
+      match.Point(lastTouchX < LV_HOR_RES / 2 ? PadelScore::Side::We : PadelScore::Side::They);
+      break;
+    case TouchEvents::SwipeLeft:
+      match.Undo();
+      break;
+    default:
+      return false;
   }
-  score.Point(lastTouchX < LV_HOR_RES / 2 ? PadelScore::Side::We : PadelScore::Side::They);
   Refresh();
   return true;
 }
 
 void Padel::Refresh() {
   using Side = PadelScore::Side;
+  const PadelScore& score = match.Score();
   lv_label_set_text_fmt(setsLabel, "%u-%u", score.Sets(Side::We), score.Sets(Side::They));
   lv_obj_align(setsLabel, nullptr, LV_ALIGN_IN_TOP_MID, -60, 10);
   lv_label_set_text_fmt(gamesLabel, "%u-%u", score.Games(Side::We), score.Games(Side::They));
