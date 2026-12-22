@@ -82,7 +82,6 @@ namespace Pinetime {
       private:
         void Refresh();
 
-        PadelMatch match;
         uint16_t lastTouchX = 0;
 
         lv_obj_t* setsLabel;

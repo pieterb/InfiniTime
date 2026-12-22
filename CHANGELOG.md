@@ -7,7 +7,9 @@ Our changes to this InfiniTime clone, newest first.
 ### Added
 
 - Padel app: a left swipe undoes the last point, up to 7 points back. The undo history is a ring
-  buffer of 8 scores inside the screen (no heap), and is lost when the app closes.
+  buffer of 8 scores (no heap).
+- Padel app: the score and undo history survive closing the app (static storage, 66 bytes); they
+  are lost when the watch restarts. There is no way yet to start a new match without a restart.
 
 ## 2026-12-21
 

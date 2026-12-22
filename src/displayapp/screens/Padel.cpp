@@ -5,6 +5,11 @@
 
 using namespace Pinetime::Applications::Screens;
 
+namespace {
+  // Static, so the match survives closing the app; lost when the watch restarts.
+  PadelMatch match;
+}
+
 void PadelScore::Point(Side side) {
   if (matchOver) {
     return;
