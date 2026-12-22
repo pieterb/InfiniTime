@@ -11,6 +11,10 @@ Our changes to this InfiniTime clone, newest first.
 - Padel app: the score and undo history survive closing the app (static storage, 66 bytes); they
   are lost when the watch restarts. There is no way yet to start a new match without a restart.
 
+### Changed
+
+- Padel is now the first app in the launcher (`src/displayapp/apps/CMakeLists.txt`).
+
 ## 2026-12-21
 
 ### Added
