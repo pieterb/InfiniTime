@@ -96,7 +96,7 @@ namespace Pinetime {
     template <>
     struct AppTraits<Apps::Padel> {
       static constexpr Apps app = Apps::Padel;
-      static constexpr const char* icon = Screens::Symbols::check;
+      static constexpr const char* icon = Screens::Symbols::paddle;
 
       static Screens::Screen* Create(AppControllers& /*controllers*/) {
         return new Screens::Padel();
