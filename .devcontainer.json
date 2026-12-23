@@ -2,7 +2,9 @@
 // https://github.com/microsoft/vscode-dev-containers/tree/v0.154.2/containers/cpp
 {
 	"build": {
-		"dockerfile": "docker/Dockerfile"
+		"dockerfile": "docker/Dockerfile",
+		// The Dockerfile copies build.sh from its own folder
+		"context": "docker"
 	},
 	"customizations": {
 		"vscode": {
