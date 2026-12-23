@@ -30,5 +30,9 @@
 			]
 		}
 	},
-	"remoteUser": "infinitime"
+	"remoteUser": "infinitime",
+	// Run the container itself as that user too, and keep its UID: JetBrains' dev containers
+	// on rootless Podman otherwise stop with "user was not specified".
+	"containerUser": "infinitime",
+	"updateRemoteUserUID": false
 }
