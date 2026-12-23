@@ -8,6 +8,12 @@ using namespace Pinetime::Applications::Screens;
 namespace {
   // Static, so the match survives closing the app; lost when the watch restarts.
   PadelMatch match;
+
+  void ZoneEventHandler(lv_obj_t* obj, lv_event_t event) {
+    if (event == LV_EVENT_CLICKED) {
+      static_cast<Padel*>(obj->user_data)->OnZoneClicked(obj);
+    }
+  }
 }
 
 void PadelScore::Point(Side side) {
@@ -93,6 +99,22 @@ Padel::Padel() {
   gameLabel = lv_label_create(lv_scr_act(), nullptr);
   lv_obj_set_style_local_text_font(gameLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_76);
 
+  // The side is taken from where LVGL saw the tap: DisplayApp passes a Tap gesture to
+  // the screen before the touch position, so OnTouchEvent(x, y) can be a touch behind.
+  // Each zone is 45% of the screen wide; the 10% strip between them ignores taps.
+  const lv_coord_t zoneWidth = LV_HOR_RES * 45 / 100;
+  auto createZone = [this, zoneWidth](lv_coord_t x) {
+    lv_obj_t* zone = lv_obj_create(lv_scr_act(), nullptr);
+    lv_obj_reset_style_list(zone, LV_OBJ_PART_MAIN); // no theme style: invisible
+    lv_obj_set_size(zone, zoneWidth, LV_VER_RES);
+    lv_obj_set_pos(zone, x, 0);
+    zone->user_data = this;
+    lv_obj_set_event_cb(zone, ZoneEventHandler);
+    return zone;
+  };
+  weZone = createZone(0);
+  theyZone = createZone(LV_HOR_RES - zoneWidth);
+
   Refresh();
 }
 
@@ -100,24 +122,26 @@ Padel::~Padel() {
   lv_obj_clean(lv_scr_act());
 }
 
-bool Padel::OnTouchEvent(uint16_t x, uint16_t /*y*/) {
-  lastTouchX = x;
-  return true;
+void Padel::OnZoneClicked(lv_obj_t* zone) {
+  match.Point(zone == weZone ? PadelScore::Side::We : PadelScore::Side::They);
+  Refresh();
 }
 
+// Returning true makes DisplayApp cancel LVGL's tap. So taps return false, to reach the
+// zones, and swipes that do nothing here return true, so that a swipe within a zone
+// doesn't score. Swipe down returns false: it closes the app.
 bool Padel::OnTouchEvent(TouchEvents event) {
   switch (event) {
-    case TouchEvents::Tap:
-      match.Point(lastTouchX < LV_HOR_RES / 2 ? PadelScore::Side::We : PadelScore::Side::They);
-      break;
     case TouchEvents::SwipeLeft:
       match.Undo();
-      break;
+      Refresh();
+      return true;
+    case TouchEvents::SwipeUp:
+    case TouchEvents::SwipeRight:
+      return true;
     default:
       return false;
   }
-  Refresh();
-  return true;
 }
 
 void Padel::Refresh() {

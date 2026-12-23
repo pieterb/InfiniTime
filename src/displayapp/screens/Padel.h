@@ -77,12 +77,15 @@ namespace Pinetime {
         ~Padel() override;
 
         bool OnTouchEvent(TouchEvents event) override;
-        bool OnTouchEvent(uint16_t x, uint16_t y) override;
+
+        void OnZoneClicked(lv_obj_t* zone);
 
       private:
         void Refresh();
 
-        uint16_t lastTouchX = 0;
+        // Invisible tap zones: the left and right 45% of the screen, full height.
+        lv_obj_t* weZone;
+        lv_obj_t* theyZone;
 
         lv_obj_t* setsLabel;
         lv_obj_t* gamesLabel;
