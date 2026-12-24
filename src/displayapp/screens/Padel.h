@@ -71,7 +71,7 @@ namespace Pinetime {
         uint8_t levels = 0;
       };
 
-      class Padel : public Screen {
+      class Padel final : public Screen {
       public:
         Padel();
         ~Padel() override;
@@ -81,7 +81,7 @@ namespace Pinetime {
         void OnZoneClicked(lv_obj_t* zone);
 
       private:
-        void Refresh();
+        void Refresh() override;
 
         // Invisible tap zones: the left and right 45% of the screen, full height.
         lv_obj_t* weZone;
