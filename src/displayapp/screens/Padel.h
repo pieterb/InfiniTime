@@ -4,6 +4,9 @@
 #include "displayapp/screens/Screen.h"
 #include "displayapp/Controllers.h"
 #include "Symbols.h"
+#include "components/brightness/BrightnessController.h"
+#include "components/settings/Settings.h"
+#include "systemtask/WakeLock.h"
 
 #include <array>
 #include <cstdint>
@@ -71,17 +74,36 @@ namespace Pinetime {
         uint8_t levels = 0;
       };
 
+      // The score, and a settings page above it (swipe up; swipe down or the button to return).
+      // The watch doesn't sleep while the score is shown. With "dim screen" on, the backlight goes
+      // off there after the screen timeout of the watch's settings, and any touch or button press
+      // turns it back on. The settings page sleeps like any other screen.
       class Padel final : public Screen {
       public:
-        Padel();
+        Padel(DisplayApp* app,
+              System::SystemTask& systemTask,
+              Controllers::Settings& settingsController,
+              Controllers::BrightnessController& brightnessController);
         ~Padel() override;
 
         bool OnTouchEvent(TouchEvents event) override;
+        bool OnButtonPushed() override;
 
         void OnZoneClicked(lv_obj_t* zone);
+        void OnDimSwitchChanged();
+        void ShutOffBacklightIfIdle();
 
       private:
         void Refresh() override;
+        void ShowSettings(bool show);
+        void SetBacklightOff(bool off);
+
+        DisplayApp* app;
+        Controllers::Settings& settingsController;
+        Controllers::BrightnessController& brightnessController;
+        System::WakeLock wakeLock;
+        lv_task_t* backlightTask;
+        bool backlightOff = false;
 
         // Invisible tap zones: the left and right 45% of the screen, full height.
         lv_obj_t* weZone;
@@ -90,6 +112,10 @@ namespace Pinetime {
         lv_obj_t* setsLabel;
         lv_obj_t* gamesLabel;
         lv_obj_t* gameLabel;
+
+        // Covers the score while shown.
+        lv_obj_t* settingsPage;
+        lv_obj_t* dimSwitch;
       };
     }
 
@@ -98,8 +124,11 @@ namespace Pinetime {
       static constexpr Apps app = Apps::Padel;
       static constexpr const char* icon = Screens::Symbols::paddle;
 
-      static Screens::Screen* Create(AppControllers& /*controllers*/) {
-        return new Screens::Padel();
+      static Screens::Screen* Create(AppControllers& controllers) {
+        return new Screens::Padel(controllers.displayApp,
+                                  *controllers.systemTask,
+                                  controllers.settingsController,
+                                  controllers.brightnessController);
       };
 
       static bool IsAvailable(Pinetime::Controllers::FS& /*filesystem*/) {
