@@ -23,8 +23,8 @@ namespace {
     }
   }
 
-  void BacklightTaskCallback(lv_task_t* task) {
-    static_cast<Padel*>(task->user_data)->ShutOffBacklightIfIdle();
+  void ScreenOffTaskCallback(lv_task_t* task) {
+    static_cast<Padel*>(task->user_data)->TurnOffScreenIfIdle();
   }
 }
 
@@ -102,9 +102,8 @@ bool PadelMatch::Undo() {
 
 Padel::Padel(DisplayApp* app,
              System::SystemTask& systemTask,
-             Controllers::Settings& settingsController,
-             Controllers::BrightnessController& brightnessController)
-  : app {app}, settingsController {settingsController}, brightnessController {brightnessController}, wakeLock(systemTask) {
+             Controllers::Settings& settingsController)
+  : app {app}, settingsController {settingsController}, wakeLock(systemTask) {
   setsLabel = lv_label_create(lv_scr_act(), nullptr);
   lv_obj_set_style_local_text_font(setsLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_42);
   lv_obj_set_style_local_text_color(setsLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::orange);
@@ -162,12 +161,12 @@ Padel::Padel(DisplayApp* app,
   wakeLock.Lock();
   Refresh();
 
-  backlightTask = lv_task_create(BacklightTaskCallback, 100, LV_TASK_PRIO_MID, this);
+  screenOffTask = lv_task_create(ScreenOffTaskCallback, 100, LV_TASK_PRIO_MID, this);
 }
 
 Padel::~Padel() {
-  lv_task_del(backlightTask);
-  SetBacklightOff(false);
+  lv_task_del(screenOffTask);
+  SetScreenOff(false);
   lv_obj_clean(lv_scr_act());
 }
 
@@ -190,33 +189,26 @@ void Padel::OnDimSwitchChanged() {
 }
 
 // On the score, with "dim screen" on. The timeout is compared as DisplayApp does when it decides
-// to sleep. Touches and button presses turn the backlight back on.
-void Padel::ShutOffBacklightIfIdle() {
+// to sleep. Touches and button presses turn the screen back on.
+void Padel::TurnOffScreenIfIdle() {
   if (dimScreen && lv_obj_get_hidden(settingsPage) &&
       lv_disp_get_inactive_time(nullptr) >= pdMS_TO_TICKS(settingsController.GetScreenTimeOut())) {
-    SetBacklightOff(true);
+    SetScreenOff(true);
   }
 }
 
-void Padel::SetBacklightOff(bool off) {
-  if (off == backlightOff) {
+void Padel::SetScreenOff(bool off) {
+  if (off == screenOff) {
     return;
   }
-  backlightOff = off;
-  if (off) {
-    brightnessController.Set(Controllers::BrightnessController::Levels::Off);
-    return;
-  }
-  // The brightness chosen in the watch's settings, as DisplayApp::ApplyBrightness() sets it.
-  auto level = settingsController.GetBrightness();
-  if (level != Controllers::BrightnessController::Levels::Low && level != Controllers::BrightnessController::Levels::Medium &&
-      level != Controllers::BrightnessController::Levels::High) {
-    level = Controllers::BrightnessController::Levels::High;
-  }
-  brightnessController.Set(level);
+  screenOff = off;
+  app->SetScreenOff(off);
 }
 
 void Padel::OnZoneClicked(lv_obj_t* zone) {
+  // Normally on already, from the tap's gesture. But LVGL also clicks on a touch for which the
+  // touch chip reports no gesture, and drawing the score needs the LCD awake.
+  SetScreenOff(false);
   match.Point(zone == weZone ? PadelScore::Side::We : PadelScore::Side::They);
   Refresh();
 }
@@ -225,9 +217,9 @@ void Padel::OnZoneClicked(lv_obj_t* zone) {
 // zones and the switch, and other swipes return true, so that a swipe doesn't score or flip
 // the switch. On the score, swipe down returns false: it closes the app.
 bool Padel::OnTouchEvent(TouchEvents event) {
-  // Every touch ends in a gesture that comes here, the middle strip and swipes included. On a
-  // dark score it turns the backlight on and is still handled.
-  SetBacklightOff(false);
+  // Nearly every touch ends in a gesture that comes here, the middle strip and swipes included.
+  // On a dark score it turns the screen on and is still handled.
+  SetScreenOff(false);
   if (!lv_obj_get_hidden(settingsPage)) {
     switch (event) {
       case TouchEvents::SwipeDown:
@@ -257,11 +249,11 @@ bool Padel::OnTouchEvent(TouchEvents event) {
   }
 }
 
-// A press on a dark score only turns the backlight on. Otherwise, on the settings page the
+// A press on a dark score only turns the screen on. Otherwise, on the settings page the
 // button returns to the score; on the score it closes the app.
 bool Padel::OnButtonPushed() {
-  if (backlightOff) {
-    SetBacklightOff(false);
+  if (screenOff) {
+    SetScreenOff(false);
     return true;
   }
   if (!lv_obj_get_hidden(settingsPage)) {

@@ -77,6 +77,10 @@ namespace Pinetime {
 
       void SetFullRefresh(FullRefreshDirections direction);
 
+      // Switches the backlight off and puts the LCD to sleep, or back on, while the watch keeps
+      // running. For screens that hold a WakeLock: nothing may be drawn while the screen is off.
+      void SetScreenOff(bool off);
+
       void Register(Pinetime::System::SystemTask* systemTask);
       void Register(Pinetime::Controllers::SimpleWeatherService* weatherService);
       void Register(Pinetime::Controllers::MusicService* musicService);

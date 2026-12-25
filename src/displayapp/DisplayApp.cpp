@@ -711,6 +711,16 @@ void DisplayApp::SetFullRefresh(DisplayApp::FullRefreshDirections direction) {
   }
 }
 
+void DisplayApp::SetScreenOff(bool off) {
+  if (off) {
+    brightnessController.Set(Controllers::BrightnessController::Levels::Off);
+    lcd.Sleep();
+  } else {
+    lcd.Wakeup();
+    ApplyBrightness();
+  }
+}
+
 void DisplayApp::PushMessageToSystemTask(Pinetime::System::Messages message) {
   if (systemTask != nullptr) {
     systemTask->PushMessage(message);
