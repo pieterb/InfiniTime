@@ -56,7 +56,8 @@ namespace Pinetime {
       // A match with undo: a ring buffer holding the current score and the 7 before it.
       class PadelMatch {
       public:
-        void Point(PadelScore::Side side);
+        // False, and no change, if the match is over.
+        bool Point(PadelScore::Side side);
 
         // Back to the score before the last point; false if there is nothing to undo.
         bool Undo();
@@ -73,10 +74,37 @@ namespace Pinetime {
         uint8_t levels = 0;
       };
 
+      // Marks the side of the last point: a white line under that side's number in the score, that
+      // fades to black in 20 s and then hides. It is a single LVGL object, moved to the side it
+      // marks, so at most one marker shows. Its states are hidden and fading (on one side): Show
+      // (re)starts the fade, from white, on a side; Hide ends it at once. Independent of the screen
+      // going dark: the fade carries on while the LCD sleeps.
+      // Cleaning the screen deletes the bar and, with it, its fade (lv_obj_del ends an object's
+      // animations), so the marker itself deletes nothing.
+      class PadelPointMarker {
+      public:
+        PadelPointMarker();
+
+        // score: the label with the score, already aligned on the screen.
+        void Show(PadelScore::Side side, lv_obj_t* score);
+        void Hide();
+
+      private:
+        static constexpr uint32_t fadeTime = 20000; // ms
+        static constexpr lv_coord_t thickness = 6;
+        static constexpr lv_coord_t gap = 6; // between the digits and the line
+
+        static void SetOpacity(void* bar, lv_anim_value_t opacity);
+        static void FadeEnded(lv_anim_t* fade);
+
+        lv_obj_t* bar;
+      };
+
       // The score, and a settings page above it (swipe up; swipe down or the button to return).
       // The watch doesn't sleep while the score is shown. With "dim screen" on, the screen (backlight
-      // and LCD) goes off there after the screen timeout of the watch's settings, and any touch or
-      // button press turns it back on. The settings page sleeps like any other screen.
+      // and LCD) goes off there after the screen timeout of the watch's settings. A tap on a side
+      // scores and turns it back on; swipe right or the button only turns it on; other swipes are
+      // ignored. The settings page sleeps like any other screen.
       class Padel final : public Screen {
       public:
         Padel(DisplayApp* app,
@@ -105,6 +133,9 @@ namespace Pinetime {
         // Invisible tap zones: the left and right 45% of the screen, full height.
         lv_obj_t* weZone;
         lv_obj_t* theyZone;
+
+        // Declared before the LVGL objects created in the constructor, so its bar lies below them.
+        PadelPointMarker pointMarker;
 
         lv_obj_t* setsLabel;
         lv_obj_t* gamesLabel;
