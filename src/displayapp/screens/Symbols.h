@@ -42,6 +42,11 @@ namespace Pinetime {
         static constexpr const char* sleep = "\xEE\xBD\x84";
         static constexpr const char* calculator = "\xEF\x87\xAC";
         static constexpr const char* backspace = "\xEF\x95\x9A";
+        static constexpr const char* caretUp = "\xEF\x83\x98";    // 0xf0d8
+        static constexpr const char* caretLeft = "\xEF\x83\x99";  // 0xf0d9
+        static constexpr const char* caretRight = "\xEF\x83\x9A"; // 0xf0da
+        static constexpr const char* cog = "\xEF\x80\x93";        // 0xf013
+        static constexpr const char* arrowRotateLeft = "\xEF\x83\xA2"; // 0xf0e2, "undo" in Font Awesome 5
 
         // fontawesome_weathericons.c
         // static constexpr const char* sun = "\xEF\x86\x85";
