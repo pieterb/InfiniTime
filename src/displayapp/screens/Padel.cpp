@@ -33,7 +33,8 @@ void PadelScore::Point(Side side) {
   if (matchOver) {
     return;
   }
-  const uint8_t s = Index(side);
+  this->pointScoredBy = side;
+  const uint8_t s = SideToIndex(side);
   const uint8_t o = 1 - s;
   points[s]++;
   const uint8_t needed = tiebreak ? 7 : 4;
@@ -64,7 +65,7 @@ void PadelScore::WinSet(uint8_t winner) {
 
 void PadelScore::FormatGame(char* buffer, size_t size) const {
   if (tiebreak) {
-    snprintf(buffer, size, "%u-%u", points[0], points[1]);
+    snprintf(buffer, size, "%2u-%-2u", points[0], points[1]);
     return;
   }
   if (points[0] >= 3 && points[1] >= 3) {
@@ -76,28 +77,42 @@ void PadelScore::FormatGame(char* buffer, size_t size) const {
     return;
   }
   static constexpr const char* names[] = {"0", "15", "30", "40"};
-  snprintf(buffer, size, "%s-%s", names[points[0]], names[points[1]]);
+  snprintf(buffer, size, "%2s-%-2s", names[points[0]], names[points[1]]);
 }
 
 bool PadelMatch::Point(PadelScore::Side side) {
   if (Score().MatchOver()) {
     return false;
   }
-  const uint8_t next = (current + 1) % size;
-  scores[next] = scores[current];
-  scores[next].Point(side);
-  current = next;
-  if (levels < size - 1) {
+  PadelScore next = Score();
+  next.Point(side);
+  Push(next);
+  return true;
+}
+
+bool PadelMatch::NewMatch() {
+  if (!Score().MatchOver()) {
+    return false;
+  }
+  PadelScore next;
+  next.pointScoredBy = Score().pointScoredBy;
+  Push(next);
+  return true;
+}
+
+void PadelMatch::Push(const PadelScore& score) {
+  current = (current + 1) % undoBufferSize;
+  scores[current] = score;
+  if (levels < undoBufferSize - 1) {
     levels++;
   }
-  return true;
 }
 
 bool PadelMatch::Undo() {
   if (levels == 0) {
     return false;
   }
-  current = (current + size - 1) % size;
+  current = (current + undoBufferSize - 1) % undoBufferSize;
   levels--;
   return true;
 }
@@ -106,6 +121,7 @@ PadelPointMarker::PadelPointMarker() {
   bar = lv_obj_create(lv_scr_act(), nullptr);
   lv_obj_reset_style_list(bar, LV_OBJ_PART_MAIN);
   lv_obj_set_style_local_bg_color(bar, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_WHITE);
+  lv_obj_set_style_local_bg_opa(bar, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
   lv_obj_set_click(bar, false);
   lv_obj_set_hidden(bar, true);
 }
@@ -119,14 +135,23 @@ void PadelPointMarker::Show(PadelScore::Side side, lv_obj_t* score) {
     Hide();
     return;
   }
+  // The numbers are padded with spaces to two characters (see FormatGame): the line skips them.
   const auto dashIndex = static_cast<uint32_t>(dash - text);
+  const auto length = static_cast<uint32_t>(strlen(text));
+  uint32_t first = side == PadelScore::Side::We ? 0 : dashIndex + 1;
+  uint32_t end = side == PadelScore::Side::We ? dashIndex : length; // one past the last character
+  while (first < end && text[first] == ' ') {
+    first++;
+  }
+  while (end > first && text[end - 1] == ' ') {
+    end--;
+  }
   lv_point_t from;
   lv_point_t to;
-  if (side == PadelScore::Side::We) {
-    lv_label_get_letter_pos(score, 0, &from);
-    lv_label_get_letter_pos(score, dashIndex, &to);
+  lv_label_get_letter_pos(score, first, &from);
+  if (end < length) {
+    lv_label_get_letter_pos(score, end, &to);
   } else {
-    lv_label_get_letter_pos(score, dashIndex + 1, &from);
     to.x = lv_obj_get_width(score);
   }
 
@@ -136,21 +161,26 @@ void PadelPointMarker::Show(PadelScore::Side side, lv_obj_t* score) {
   lv_font_get_glyph_dsc(font, &digit, '0', '\0');
   const lv_coord_t digitBottom = font->line_height - font->base_line - digit.ofs_y;
 
-  lv_obj_set_size(bar, to.x - from.x, thickness);
-  lv_obj_set_pos(bar, lv_obj_get_x(score) + from.x, lv_obj_get_y(score) + digitBottom + gap);
+  // The shrink animates the inset: how far each end has moved in. SetInset finds the full line in
+  // the bar's user data, its left end and width packed as (left << 16) | width.
+  const lv_coord_t width = to.x - from.x;
+  const lv_coord_t left = lv_obj_get_x(score) + from.x;
+  lv_obj_set_user_data(bar, reinterpret_cast<lv_obj_user_data_t>((static_cast<uintptr_t>(left) << 16) | static_cast<uintptr_t>(width)));
+  lv_obj_set_y(bar, lv_obj_get_y(score) + digitBottom + gap);
+  lv_obj_set_height(bar, thickness);
 
   lv_anim_del(bar, nullptr);
-  SetOpacity(bar, LV_OPA_COVER);
+  SetInset(bar, 0);
   lv_obj_set_hidden(bar, false);
 
-  lv_anim_t fade;
-  lv_anim_init(&fade);
-  lv_anim_set_var(&fade, bar);
-  lv_anim_set_exec_cb(&fade, SetOpacity);
-  lv_anim_set_values(&fade, LV_OPA_COVER, LV_OPA_TRANSP);
-  lv_anim_set_time(&fade, fadeTime);
-  lv_anim_set_ready_cb(&fade, FadeEnded);
-  lv_anim_start(&fade);
+  lv_anim_t shrink;
+  lv_anim_init(&shrink);
+  lv_anim_set_var(&shrink, bar);
+  lv_anim_set_exec_cb(&shrink, SetInset);
+  lv_anim_set_values(&shrink, 0, width / 2);
+  lv_anim_set_time(&shrink, shrinkTime);
+  lv_anim_set_ready_cb(&shrink, ShrinkEnded);
+  lv_anim_start(&shrink);
 }
 
 void PadelPointMarker::Hide() {
@@ -158,16 +188,20 @@ void PadelPointMarker::Hide() {
   lv_obj_set_hidden(bar, true);
 }
 
-// Called on every animation tick; redraws the bar only when its opacity changes, about every 80 ms.
-void PadelPointMarker::SetOpacity(void* bar, lv_anim_value_t opacity) {
+// Called on every animation tick. Both ends move in by the same inset, so the line loses a pixel at
+// each end at once. LVGL redraws the bar only when the inset changes (every 220 ms for two
+// digits): its setters do nothing for an unchanged value.
+void PadelPointMarker::SetInset(void* bar, lv_anim_value_t inset) {
   auto* obj = static_cast<lv_obj_t*>(bar);
-  if (lv_obj_get_style_bg_opa(obj, LV_OBJ_PART_MAIN) != opacity) {
-    lv_obj_set_style_local_bg_opa(obj, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, static_cast<lv_opa_t>(opacity));
-  }
+  const auto line = reinterpret_cast<uintptr_t>(lv_obj_get_user_data(obj));
+  const auto left = static_cast<lv_coord_t>(line >> 16);
+  const auto width = static_cast<lv_coord_t>(line & 0xFFFF);
+  lv_obj_set_width(obj, width - 2 * inset);
+  lv_obj_set_x(obj, left + inset);
 }
 
-void PadelPointMarker::FadeEnded(lv_anim_t* fade) {
-  lv_obj_set_hidden(static_cast<lv_obj_t*>(fade->var), true);
+void PadelPointMarker::ShrinkEnded(lv_anim_t* shrink) {
+  lv_obj_set_hidden(static_cast<lv_obj_t*>(shrink->var), true);
 }
 
 Padel::Padel(DisplayApp* app,
@@ -201,6 +235,13 @@ Padel::Padel(DisplayApp* app,
   lv_obj_set_x(caretLeft, LV_HOR_RES - lv_obj_get_width(caretLeft));
   lv_obj_t* undo = createHint(Symbols::arrowRotateLeft);
   lv_obj_align(undo, caretLeft, LV_ALIGN_OUT_LEFT_MID, -4, 0);
+  // Swipe right (left side): lights a dark screen; once the match is over, starts a new one.
+  // Refresh sets the symbol.
+  lv_obj_t* caretRight = createHint(Symbols::caretRight);
+  lv_obj_align(caretRight, cog, LV_ALIGN_OUT_LEFT_MID, 0, 0);
+  lv_obj_set_x(caretRight, 0);
+  swipeRightSymbol = createHint(Symbols::sun);
+  lv_obj_align(swipeRightSymbol, caretRight, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
 
   // The side is taken from where LVGL saw the tap: DisplayApp passes a Tap gesture to
   // the screen before the touch position, so OnTouchEvent(x, y) can be a touch behind.
@@ -339,15 +380,24 @@ bool Padel::OnTouchEvent(TouchEvents event) {
     }
   }
   switch (event) {
-    case TouchEvents::SwipeLeft:
-      match.Undo();
-      Refresh();
-      pointMarker.Hide();
+    case TouchEvents::SwipeLeft: {
+      // Marks the side whose point is undone, under its restored score. A new match keeps the
+      // side that won the last one, so undoing it marks the winner.
+      const PadelScore::Side undone = match.Score().PointScoredBy();
+      if (match.Undo()) {
+        Refresh();
+        pointMarker.Show(undone, gameLabel);
+      }
       return true;
+    }
     case TouchEvents::SwipeUp:
       ShowSettings(true);
       return true;
     case TouchEvents::SwipeRight:
+      if (match.NewMatch()) {
+        Refresh();
+        pointMarker.Hide();
+      }
       return true;
     default:
       return false;
@@ -380,4 +430,6 @@ void Padel::Refresh() {
   score.FormatGame(game, sizeof(game));
   lv_label_set_text(gameLabel, game);
   lv_obj_align(gameLabel, nullptr, LV_ALIGN_CENTER, 0, 0);
+
+  lv_label_set_text_static(swipeRightSymbol, score.MatchOver() ? Symbols::plus : Symbols::sun);
 }

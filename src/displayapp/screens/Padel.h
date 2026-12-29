@@ -4,7 +4,6 @@
 #include "displayapp/screens/Screen.h"
 #include "displayapp/Controllers.h"
 #include "Symbols.h"
-#include "components/settings/Settings.h"
 #include "systemtask/WakeLock.h"
 
 #include <array>
@@ -16,20 +15,28 @@ namespace Pinetime {
       // Score of a padel match: best of 3 sets, advantage scoring, tiebreak at 6-6.
       // Index 0 is "we", index 1 is "they".
       class PadelScore {
+        friend class PadelMatch; // NewMatch carries pointScoredBy over
+
       public:
         enum class Side : uint8_t { We = 0, They = 1 };
 
         void Point(Side side);
 
-        // Current game, e.g. "30-40", "AD-40" or, in a tiebreak, "5-4".
+        // Current game, e.g. "30-40", "AD-40", " 0-15" or, in a tiebreak, " 5-4 ": each side padded to
+        // two characters, so in a monospace font the dash is at the centre.
         void FormatGame(char* buffer, size_t size) const;
 
         uint8_t Sets(Side side) const {
-          return sets[Index(side)];
+          return sets[SideToIndex(side)];
         }
 
         uint8_t Games(Side side) const {
-          return games[Index(side)];
+          return games[SideToIndex(side)];
+        }
+
+        // The side that scored the last point; meaningless before the first point of the first match.
+        Side PointScoredBy() const {
+          return pointScoredBy;
         }
 
         bool MatchOver() const {
@@ -39,7 +46,7 @@ namespace Pinetime {
       private:
         static constexpr uint8_t setsToWin = 2;
 
-        static uint8_t Index(Side side) {
+        static uint8_t SideToIndex(Side side) {
           return static_cast<uint8_t>(side);
         }
 
@@ -49,6 +56,9 @@ namespace Pinetime {
         std::array<uint8_t, 2> points {};
         std::array<uint8_t, 2> games {};
         std::array<uint8_t, 2> sets {};
+        // That scored the last point; meaningless before the first point. A new match starts with
+        // the side that won the one before.
+        Side pointScoredBy = Side::We;
         bool tiebreak = false;
         bool matchOver = false;
       };
@@ -59,7 +69,11 @@ namespace Pinetime {
         // False, and no change, if the match is over.
         bool Point(PadelScore::Side side);
 
-        // Back to the score before the last point; false if there is nothing to undo.
+        // A new match, from 0-0, once the match is over; false, and no change, before that. Like a
+        // point it is one undo level: Undo goes back to the final score.
+        bool NewMatch();
+
+        // Back to the score before the last point or new match; false if there is nothing to undo.
         bool Undo();
 
         const PadelScore& Score() const {
@@ -67,19 +81,23 @@ namespace Pinetime {
         }
 
       private:
-        static constexpr uint8_t size = 8;
+        static constexpr uint8_t undoBufferSize = 8;
 
-        std::array<PadelScore, size> scores {};
+        // Makes score the current one, keeping the one before it for Undo.
+        void Push(const PadelScore& score);
+
+        std::array<PadelScore, undoBufferSize> scores {};
         uint8_t current = 0;
         uint8_t levels = 0;
       };
 
       // Marks the side of the last point: a white line under that side's number in the score, that
-      // fades to black in 20 s and then hides. It is a single LVGL object, moved to the side it
-      // marks, so at most one marker shows. Its states are hidden and fading (on one side): Show
-      // (re)starts the fade, from white, on a side; Hide ends it at once. Independent of the screen
-      // going dark: the fade carries on while the LCD sleeps.
-      // Cleaning the screen deletes the bar and, with it, its fade (lv_obj_del ends an object's
+      // shrinks from both ends to its centre in 10 s and then hides. It is a single LVGL object,
+      // moved to the side it marks, so at most one marker shows. Its states are hidden and shrinking
+      // (on one side): Show (re)starts the shrink, from full width, on a side; Hide ends it at once.
+      // After a point it marks the side that scored it; after an undo, the side whose point was undone.
+      // Independent of the screen going dark: the shrink carries on while the LCD sleeps.
+      // Cleaning the screen deletes the bar and, with it, its shrink (lv_obj_del ends an object's
       // animations), so the marker itself deletes nothing.
       class PadelPointMarker {
       public:
@@ -90,12 +108,12 @@ namespace Pinetime {
         void Hide();
 
       private:
-        static constexpr uint32_t fadeTime = 20000; // ms
+        static constexpr uint32_t shrinkTime = 10000; // ms
         static constexpr lv_coord_t thickness = 6;
         static constexpr lv_coord_t gap = 6; // between the digits and the line
 
-        static void SetOpacity(void* bar, lv_anim_value_t opacity);
-        static void FadeEnded(lv_anim_t* fade);
+        static void SetInset(void* bar, lv_anim_value_t inset);
+        static void ShrinkEnded(lv_anim_t* shrink);
 
         lv_obj_t* bar;
       };
@@ -105,6 +123,7 @@ namespace Pinetime {
       // and LCD) goes off there after the screen timeout of the watch's settings. A tap on a side
       // scores and turns it back on; swipe right or the button only turns it on; other swipes are
       // ignored. The settings page sleeps like any other screen.
+      // On a lit score, swipe left undoes; once the match is over, swipe right starts a new one.
       class Padel final : public Screen {
       public:
         Padel(DisplayApp* app,
@@ -140,6 +159,8 @@ namespace Pinetime {
         lv_obj_t* setsLabel;
         lv_obj_t* gamesLabel;
         lv_obj_t* gameLabel;
+        // The swipe-right hint's symbol: a new match once the match is over, else lighting the screen.
+        lv_obj_t* swipeRightSymbol;
 
         // Covers the score while shown.
         lv_obj_t* settingsPage;
