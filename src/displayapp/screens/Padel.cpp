@@ -2,6 +2,8 @@
 #include "displayapp/DisplayApp.h"
 #include "displayapp/InfiniTimeTheme.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
@@ -11,6 +13,7 @@ namespace {
   // Static, so the match and the settings survive closing the app; lost when the watch restarts.
   PadelMatch match;
   bool dimScreen = true;
+  PadelDecider decider = PadelDecider::Infinite;
 
   void ZoneEventHandler(lv_obj_t* obj, lv_event_t event) {
     if (event == LV_EVENT_CLICKED) {
@@ -27,9 +30,47 @@ namespace {
   void ScreenOffTaskCallback(lv_task_t* task) {
     static_cast<Padel*>(task->user_data)->TurnOffScreenIfIdle();
   }
+
+  void DeciderButtonEventHandler(lv_obj_t* obj, lv_event_t event) {
+    if (event == LV_EVENT_CLICKED) {
+      static_cast<Padel*>(obj->user_data)->OnDeciderButtonClicked();
+    }
+  }
+
+  // Advantages before the next point at deuce decides the game.
+  uint8_t Advantages(PadelDecider decider) {
+    switch (decider) {
+      case PadelDecider::Golden:
+        return 0;
+      case PadelDecider::Silver:
+        return 1;
+      case PadelDecider::Star:
+        return 2;
+      case PadelDecider::Infinite:
+      default:
+        return UINT8_MAX;
+    }
+  }
+
+  struct DeciderLook {
+    const char* name;
+    lv_color_t color;
+  };
+
+  // In the order of PadelDecider.
+  constexpr DeciderLook deciderLooks[] = {
+    {"golden", LV_COLOR_MAKE(0xff, 0xe0, 0x00)},
+    {"silver", LV_COLOR_MAKE(0xe0, 0xe0, 0xe0)},
+    {"star", LV_COLOR_MAKE(0x00, 0xe0, 0xf0)},
+    {"infinite", LV_COLOR_MAKE(0x30, 0xe0, 0x30)},
+  };
+
+  const DeciderLook& Look(PadelDecider decider) {
+    return deciderLooks[static_cast<uint8_t>(decider)];
+  }
 }
 
-void PadelScore::Point(Side side) {
+void PadelScore::Point(Side side, PadelDecider decider) {
   if (matchOver) {
     return;
   }
@@ -38,7 +79,10 @@ void PadelScore::Point(Side side) {
   const uint8_t o = 1 - s;
   points[s]++;
   const uint8_t needed = tiebreak ? 7 : 4;
-  if (points[s] >= needed && points[s] >= points[o] + 2) {
+  // A point won at deuce (equal points, 3 or more) decides the game once the decider's
+  // advantages are used up: deuce number n is at n + 2 points each.
+  const bool decidingPoint = !tiebreak && points[o] >= 3 && points[s] == points[o] + 1 && points[o] - 2 > Advantages(decider);
+  if ((points[s] >= needed && points[s] >= points[o] + 2) || decidingPoint) {
     WinGame(s);
   }
 }
@@ -80,12 +124,12 @@ void PadelScore::FormatGame(char* buffer, size_t size) const {
   snprintf(buffer, size, "%2s-%-2s", names[points[0]], names[points[1]]);
 }
 
-bool PadelMatch::Point(PadelScore::Side side) {
+bool PadelMatch::Point(PadelScore::Side side, PadelDecider decider) {
   if (Score().MatchOver()) {
     return false;
   }
   PadelScore next = Score();
-  next.Point(side);
+  next.Point(side, decider);
   Push(next);
   return true;
 }
@@ -204,10 +248,150 @@ void PadelPointMarker::ShrinkEnded(lv_anim_t* shrink) {
   lv_obj_set_hidden(static_cast<lv_obj_t*>(shrink->var), true);
 }
 
+PadelDeciderPage::PadelDeciderPage(Padel* padel) : padel {padel} {
+  page = lv_obj_create(lv_scr_act(), nullptr);
+  lv_obj_reset_style_list(page, LV_OBJ_PART_MAIN);
+  lv_obj_set_style_local_bg_color(page, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_COLOR_BLACK);
+  lv_obj_set_style_local_bg_opa(page, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
+  lv_obj_set_size(page, LV_HOR_RES, LV_VER_RES);
+
+  // Four areas, two by two: the name at the top, the symbols at the optical centre below it.
+  static constexpr lv_coord_t symbolsY = 70; // centre of the symbols, from the top of an area
+  const lv_coord_t width = LV_HOR_RES / 2;
+  const lv_coord_t height = LV_VER_RES / 2;
+  for (uint8_t i = 0; i < count; i++) {
+    const auto decider = static_cast<PadelDecider>(i);
+    lv_obj_t* area = lv_obj_create(page, nullptr);
+    lv_obj_reset_style_list(area, LV_OBJ_PART_MAIN);
+    lv_obj_set_size(area, width, height);
+    lv_obj_set_pos(area, (i % 2) * width, (i / 2) * height);
+    area->user_data = this;
+    lv_obj_set_event_cb(area, AreaEventHandler);
+    areas[i] = area;
+
+    lv_obj_t* name = lv_label_create(area, nullptr);
+    lv_obj_set_style_local_text_font(name, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_bold_20);
+    lv_obj_set_style_local_text_color(name, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Look(decider).color);
+    lv_label_set_text_static(name, Look(decider).name);
+    lv_obj_set_click(name, false);
+    lv_obj_align(name, nullptr, LV_ALIGN_IN_TOP_MID, 0, 8);
+
+    lv_obj_t* symbols = CreateSymbols(area, decider);
+    lv_obj_align(symbols, nullptr, LV_ALIGN_IN_TOP_MID, 0, symbolsY - lv_obj_get_height(symbols) / 2);
+  }
+
+  // The dividing lines, on top of the areas.
+  auto createLine = [this](lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h) {
+    lv_obj_t* line = lv_obj_create(page, nullptr);
+    lv_obj_reset_style_list(line, LV_OBJ_PART_MAIN);
+    lv_obj_set_style_local_bg_color(line, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, Colors::lightGray);
+    lv_obj_set_style_local_bg_opa(line, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
+    lv_obj_set_click(line, false);
+    lv_obj_set_pos(line, x, y);
+    lv_obj_set_size(line, w, h);
+  };
+  createLine(width - 1, 0, 2, LV_VER_RES);
+  createLine(0, height - 1, LV_HOR_RES, 2);
+
+  lv_obj_set_hidden(page, true);
+}
+
+void PadelDeciderPage::Show(bool show) {
+  if (show) {
+    lv_obj_move_foreground(page);
+  }
+  lv_obj_set_hidden(page, !show);
+}
+
+bool PadelDeciderPage::Shown() const {
+  return !lv_obj_get_hidden(page);
+}
+
+// Circles are LVGL objects, so they are round at any size; only the star is a glyph. Golden: a
+// filled circle. Silver: a ring (the advantage) and a filled circle (the deciding point). Star:
+// two rings and a star. Infinite: two rings that touch, like an infinity sign.
+lv_obj_t* PadelDeciderPage::CreateSymbols(lv_obj_t* parent, PadelDecider decider) {
+  static constexpr lv_coord_t diameter = 20;
+  static constexpr lv_coord_t ring = 3; // width of a ring's line
+  static constexpr lv_coord_t gap = 6;
+  const lv_color_t color = Look(decider).color;
+
+  lv_obj_t* symbols = lv_obj_create(parent, nullptr);
+  lv_obj_reset_style_list(symbols, LV_OBJ_PART_MAIN);
+  lv_obj_set_click(symbols, false);
+
+  lv_coord_t x = 0;
+  lv_coord_t height = diameter;
+  auto addCircle = [&](bool filled, lv_coord_t step) {
+    lv_obj_t* circle = lv_obj_create(symbols, nullptr);
+    lv_obj_reset_style_list(circle, LV_OBJ_PART_MAIN);
+    lv_obj_set_style_local_radius(circle, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_RADIUS_CIRCLE);
+    if (filled) {
+      lv_obj_set_style_local_bg_color(circle, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, color);
+      lv_obj_set_style_local_bg_opa(circle, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
+    } else {
+      lv_obj_set_style_local_border_color(circle, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, color);
+      lv_obj_set_style_local_border_width(circle, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, ring);
+      lv_obj_set_style_local_border_opa(circle, LV_OBJ_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_COVER);
+    }
+    lv_obj_set_click(circle, false);
+    lv_obj_set_size(circle, diameter, diameter);
+    lv_obj_set_x(circle, x);
+    x += step;
+  };
+  lv_obj_t* star = nullptr;
+
+  switch (decider) {
+    case PadelDecider::Golden:
+      addCircle(true, diameter);
+      break;
+    case PadelDecider::Silver:
+      addCircle(false, diameter + gap);
+      addCircle(true, diameter);
+      break;
+    case PadelDecider::Star:
+      addCircle(false, diameter + gap);
+      addCircle(false, diameter + gap);
+      star = lv_label_create(symbols, nullptr);
+      lv_obj_set_style_local_text_font(star, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_bold_20);
+      lv_obj_set_style_local_text_color(star, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, color);
+      lv_label_set_text_static(star, Symbols::star);
+      lv_obj_set_click(star, false);
+      lv_obj_set_x(star, x);
+      x += lv_obj_get_width(star);
+      height = std::max(height, lv_obj_get_height(star));
+      break;
+    case PadelDecider::Infinite:
+      addCircle(false, diameter - ring); // the rings overlap by a line's width
+      addCircle(false, diameter);
+      break;
+  }
+
+  // All on one centre line.
+  lv_obj_set_size(symbols, x, height);
+  for (lv_obj_t* child = lv_obj_get_child(symbols, nullptr); child != nullptr; child = lv_obj_get_child(symbols, child)) {
+    lv_obj_set_y(child, (height - lv_obj_get_height(child)) / 2);
+  }
+  return symbols;
+}
+
+void PadelDeciderPage::AreaEventHandler(lv_obj_t* area, lv_event_t event) {
+  if (event != LV_EVENT_CLICKED) {
+    return;
+  }
+  auto* page = static_cast<PadelDeciderPage*>(area->user_data);
+  for (uint8_t i = 0; i < count; i++) {
+    if (page->areas[i] == area) {
+      page->padel->OnDeciderChosen(static_cast<PadelDecider>(i));
+      return;
+    }
+  }
+}
+
 Padel::Padel(DisplayApp* app,
              System::SystemTask& systemTask,
              Controllers::Settings& settingsController)
-  : app {app}, settingsController {settingsController}, wakeLock(systemTask) {
+  : app {app}, settingsController {settingsController}, wakeLock(systemTask), deciderPage(this) {
   setsLabel = lv_label_create(lv_scr_act(), nullptr);
   lv_obj_set_style_local_text_font(setsLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_42);
   lv_obj_set_style_local_text_color(setsLabel, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::orange);
@@ -286,11 +470,29 @@ Padel::Padel(DisplayApp* app,
   dimSwitch->user_data = this;
   lv_obj_set_event_cb(dimSwitch, DimSwitchEventHandler);
 
+  // "deciders: " and the current decider's symbols (RefreshDeciderButton).
+  deciderButton = lv_btn_create(settingsPage, nullptr);
+  lv_obj_set_size(deciderButton, LV_HOR_RES - 20, 50);
+  lv_obj_align(deciderButton, nullptr, LV_ALIGN_IN_LEFT_MID, 10, 40);
+  lv_btn_set_layout(deciderButton, LV_LAYOUT_OFF);
+  deciderButton->user_data = this;
+  lv_obj_set_event_cb(deciderButton, DeciderButtonEventHandler);
+  lv_obj_t* deciderLabel = lv_label_create(deciderButton, nullptr);
+  lv_label_set_text_static(deciderLabel, "deciders:");
+  lv_obj_set_click(deciderLabel, false);
+  lv_obj_align(deciderLabel, nullptr, LV_ALIGN_IN_LEFT_MID, 10, 0);
+  RefreshDeciderButton();
+
   lv_obj_set_hidden(settingsPage, true);
   wakeLock.Lock();
   Refresh();
 
   screenOffTask = lv_task_create(ScreenOffTaskCallback, 100, LV_TASK_PRIO_MID, this);
+
+  // A match that hasn't started begins with choosing its decider.
+  if (match.Score().AtStart()) {
+    deciderPage.Show(true);
+  }
 }
 
 Padel::~Padel() {
@@ -317,10 +519,40 @@ void Padel::OnDimSwitchChanged() {
   dimScreen = lv_switch_get_state(dimSwitch);
 }
 
+void Padel::OnDeciderButtonClicked() {
+  ShowDeciders(true);
+}
+
+// Back to the score, from the settings page or from the start of a match.
+void Padel::OnDeciderChosen(PadelDecider chosen) {
+  decider = chosen;
+  RefreshDeciderButton();
+  if (lv_obj_get_hidden(settingsPage)) {
+    ShowDeciders(false);
+  } else {
+    deciderPage.Show(false);
+    ShowSettings(false);
+  }
+}
+
+// Over the settings page, sliding in from below or out downwards like it.
+void Padel::ShowDeciders(bool show) {
+  app->SetFullRefresh(show ? DisplayApp::FullRefreshDirections::Up : DisplayApp::FullRefreshDirections::Down);
+  deciderPage.Show(show);
+}
+
+void Padel::RefreshDeciderButton() {
+  if (deciderButtonSymbols != nullptr) {
+    lv_obj_del(deciderButtonSymbols);
+  }
+  deciderButtonSymbols = PadelDeciderPage::CreateSymbols(deciderButton, decider);
+  lv_obj_align(deciderButtonSymbols, nullptr, LV_ALIGN_IN_RIGHT_MID, -12, 0);
+}
+
 // On the score, with "dim screen" on. The timeout is compared as DisplayApp does when it decides
 // to sleep. Touches and button presses turn the screen back on.
 void Padel::TurnOffScreenIfIdle() {
-  if (dimScreen && lv_obj_get_hidden(settingsPage) &&
+  if (dimScreen && lv_obj_get_hidden(settingsPage) && !deciderPage.Shown() &&
       lv_disp_get_inactive_time(nullptr) >= pdMS_TO_TICKS(settingsController.GetScreenTimeOut())) {
     SetScreenOff(true);
   }
@@ -338,7 +570,7 @@ void Padel::OnZoneClicked(lv_obj_t* zone) {
   // A tap on a dark score turns the screen on here: drawing the score needs the LCD awake.
   SetScreenOff(false);
   const PadelScore::Side side = zone == weZone ? PadelScore::Side::We : PadelScore::Side::They;
-  if (match.Point(side)) {
+  if (match.Point(side, decider)) {
     Refresh();
     pointMarker.Show(side, gameLabel);
   }
@@ -363,6 +595,23 @@ bool Padel::OnTouchEvent(TouchEvents event) {
         return true;
       default:
         return true;
+    }
+  }
+  // Opened from the settings page, swipe down returns there; at the start of a match the
+  // decider must be chosen.
+  if (deciderPage.Shown()) {
+    switch (event) {
+      case TouchEvents::SwipeDown:
+        if (!lv_obj_get_hidden(settingsPage)) {
+          ShowDeciders(false);
+        }
+        return true;
+      case TouchEvents::SwipeUp:
+      case TouchEvents::SwipeLeft:
+      case TouchEvents::SwipeRight:
+        return true;
+      default:
+        return false;
     }
   }
   if (!lv_obj_get_hidden(settingsPage)) {
@@ -397,6 +646,7 @@ bool Padel::OnTouchEvent(TouchEvents event) {
       if (match.NewMatch()) {
         Refresh();
         pointMarker.Hide();
+        ShowDeciders(true);
       }
       return true;
     default:
@@ -404,11 +654,16 @@ bool Padel::OnTouchEvent(TouchEvents event) {
   }
 }
 
-// A press on a dark score only turns the screen on. Otherwise, on the settings page the
-// button returns to the score; on the score it closes the app.
+// A press on a dark score only turns the screen on. Otherwise, on the deciders page the button
+// returns to the settings page, on the settings page to the score; on the score, and on the
+// deciders page at the start of a match, it closes the app.
 bool Padel::OnButtonPushed() {
   if (screenOff) {
     SetScreenOff(false);
+    return true;
+  }
+  if (deciderPage.Shown() && !lv_obj_get_hidden(settingsPage)) {
+    ShowDeciders(false);
     return true;
   }
   if (!lv_obj_get_hidden(settingsPage)) {

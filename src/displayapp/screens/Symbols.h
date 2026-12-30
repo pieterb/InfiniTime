@@ -48,6 +48,7 @@ namespace Pinetime {
         static constexpr const char* cog = "\xEF\x80\x93";        // 0xf013
         static constexpr const char* arrowRotateLeft = "\xEF\x83\xA2"; // 0xf0e2, "undo" in Font Awesome 5
         static constexpr const char* plus = "\xEF\x81\xA7";            // 0xf067
+        static constexpr const char* star = "\xEF\x80\x85";            // 0xf005
 
         // fontawesome_weathericons.c
         // static constexpr const char* sun = "\xEF\x86\x85";

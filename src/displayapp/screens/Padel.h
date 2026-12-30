@@ -12,7 +12,13 @@
 namespace Pinetime {
   namespace Applications {
     namespace Screens {
-      // Score of a padel match: best of 3 sets, advantage scoring, tiebreak at 6-6.
+      // How a game at deuce (40-40) is decided: after how many advantages the next point at deuce
+      // wins the game. Golden: none, the first deuce is decided by the next point. Silver: one
+      // advantage; back at deuce, the next point decides. Star: two advantages. Infinite: as in
+      // tennis, advantages until a side wins two points in a row.
+      enum class PadelDecider : uint8_t { Golden, Silver, Star, Infinite };
+
+      // Score of a padel match: best of 3 sets, tiebreak at 6-6, deuce as the decider says.
       // Index 0 is "we", index 1 is "they".
       class PadelScore {
         friend class PadelMatch; // NewMatch carries pointScoredBy over
@@ -20,7 +26,7 @@ namespace Pinetime {
       public:
         enum class Side : uint8_t { We = 0, They = 1 };
 
-        void Point(Side side);
+        void Point(Side side, PadelDecider decider);
 
         // Current game, e.g. "30-40", "AD-40", " 0-15" or, in a tiebreak, " 5-4 ": each side padded to
         // two characters, so in a monospace font the dash is at the centre.
@@ -41,6 +47,11 @@ namespace Pinetime {
 
         bool MatchOver() const {
           return matchOver;
+        }
+
+        // No point scored yet: 0-0 in points, games and sets.
+        bool AtStart() const {
+          return points == decltype(points) {} && games == decltype(games) {} && sets == decltype(sets) {};
         }
 
       private:
@@ -67,7 +78,7 @@ namespace Pinetime {
       class PadelMatch {
       public:
         // False, and no change, if the match is over.
-        bool Point(PadelScore::Side side);
+        bool Point(PadelScore::Side side, PadelDecider decider);
 
         // A new match, from 0-0, once the match is over; false, and no change, before that. Like a
         // point it is one undo level: Undo goes back to the final score.
@@ -118,12 +129,41 @@ namespace Pinetime {
         lv_obj_t* bar;
       };
 
+      class Padel;
+
+      // The page to choose the decider: four areas, each with the decider's name and symbols, as
+      // also shown on the settings page's button. A tap on an area passes its decider to
+      // Padel::OnDeciderChosen. Shown above the settings page.
+      class PadelDeciderPage {
+      public:
+        explicit PadelDeciderPage(Padel* padel);
+
+        void Show(bool show);
+        bool Shown() const;
+
+        // The decider's symbols on parent, in a container of their size.
+        static lv_obj_t* CreateSymbols(lv_obj_t* parent, PadelDecider decider);
+
+      private:
+        static constexpr uint8_t count = 4;
+
+        static void AreaEventHandler(lv_obj_t* area, lv_event_t event);
+
+        Padel* padel;
+        lv_obj_t* page;
+        std::array<lv_obj_t*, count> areas;
+      };
+
       // The score, and a settings page above it (swipe up; swipe down or the button to return).
       // The watch doesn't sleep while the score is shown. With "dim screen" on, the screen (backlight
       // and LCD) goes off there after the screen timeout of the watch's settings. A tap on a side
       // scores and turns it back on; swipe right or the button only turns it on; other swipes are
       // ignored. The settings page sleeps like any other screen.
       // On a lit score, swipe left undoes; once the match is over, swipe right starts a new one.
+      // The settings page's "deciders" button opens the deciders page; a decider chosen there
+      // returns to the score; swipe down or the button return to the settings page. A match that
+      // hasn't started (on opening the app, and after swipe right for a new match) begins with the
+      // deciders page; choosing a decider is the only way on from there (the button closes the app).
       class Padel final : public Screen {
       public:
         Padel(DisplayApp* app,
@@ -136,12 +176,16 @@ namespace Pinetime {
 
         void OnZoneClicked(lv_obj_t* zone);
         void OnDimSwitchChanged();
+        void OnDeciderButtonClicked();
+        void OnDeciderChosen(PadelDecider decider);
         void TurnOffScreenIfIdle();
 
       private:
         void Refresh() override;
         void ShowSettings(bool show);
         void SetScreenOff(bool off);
+        void ShowDeciders(bool show);
+        void RefreshDeciderButton();
 
         DisplayApp* app;
         Controllers::Settings& settingsController;
@@ -165,6 +209,9 @@ namespace Pinetime {
         // Covers the score while shown.
         lv_obj_t* settingsPage;
         lv_obj_t* dimSwitch;
+        lv_obj_t* deciderButton;
+        lv_obj_t* deciderButtonSymbols = nullptr;
+        PadelDeciderPage deciderPage;
       };
     }
 
